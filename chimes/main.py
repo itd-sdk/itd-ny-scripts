@@ -1,27 +1,36 @@
 # mine.py edited by claude
+from concurrent.futures import ThreadPoolExecutor
 from statistics import median
-from subprocess import check_output
+from subprocess import Popen, check_output
 from sys import argv
 from time import perf_counter, sleep
 
 from cv2 import IMREAD_COLOR, IMREAD_UNCHANGED, TM_SQDIFF, imdecode, imread
 from cv2 import matchTemplate as match_template
 from cv2 import minMaxLoc as min_max_loc
-from numpy import frombuffer, ndarray, uint8
+from evdev import UInput, ecodes
+from numpy import frombuffer, ndarray, polyfit, uint8
 
 REGION = (528, 828, 191, 183)
 TARGET_X = 623
 
 
+keyboard = UInput({ecodes.EV_KEY: list(range(1, 128))}, name="bot-keyboard")
+sleep(1)  # Let Hyprland detect the new keyboard
+
+
+def set_space(value: int) -> None:
+    keyboard.write(ecodes.EV_KEY, ecodes.KEY_SPACE, value)
+    keyboard.syn()
+
+
 def press_space(duration: float = 0.03) -> None:
-    # 57 = KEY_SPACE
-    started = perf_counter()
+    set_space(1)
     try:
-        check_output(["ydotool", "key", "--key-delay", "0", "57:1"])
-        sleep(max(0, duration - (perf_counter() - started)))
+        sleep(duration)
     finally:
         # Never leave the key held down, even after Ctrl+C
-        check_output(["ydotool", "key", "--key-delay", "0", "57:0"])
+        set_space(0)
 
 
 def screenshot(region) -> ndarray:
@@ -57,8 +66,9 @@ SEE_X = 734
 TOLERANCE = 22
 MAX_ERROR = 20
 SPEED = 351  # px per second, 0 = measure and exit
-LATENCY = 0.01  # seconds, tune this
-HOLD_TIME = 743 / SPEED
+LATENCY = 0.037
+HOLD_TIME = 2.3
+HOLD_LATENCY = 0.015
 tap_templates = [load_template(f"k{i}.png") for i in (1, 2, 3)]
 hold_template = load_template("k4.png")
 templates = [*tap_templates, hold_template]
@@ -80,21 +90,21 @@ def find_x(
     return region_x + left + mask.shape[1] // 2 if error <= MAX_ERROR else None
 
 
-LATENCY = float(argv[1]) if len(argv) > 1 else 0.04
-
 region = strip(690, 68)
 arrivals = []
+points = []
+speeds = []
+count = 0
 is_hold = False
+pool = ThreadPoolExecutor(len(templates))
 
 while True:
     started = perf_counter()
     screen = screenshot(region)
     now = perf_counter()
-    found = [
-        (x, t is hold_template)
-        for t in templates
-        if (x := find_x(screen, t, region[0])) is not None
-    ]
+    xs = list(pool.map(lambda t: find_x(screen, t, region[0]), templates))
+    matched = perf_counter()
+    found = [(x, t is hold_template) for x, t in zip(xs, templates) if x is not None]
 
     if found:
         x, hold = min(found)
@@ -103,15 +113,30 @@ while True:
             continue
         is_hold = hold
         arrivals.append(now + (x - TARGET_X) / SPEED)
+        # Normal notes are pressed before this many sightings
+        if len(arrivals) == 12:
+            Popen(["grim", "strange.png"])
+        points.append((now, x))
 
     if not arrivals:
         continue
 
     # Median of all sightings cancels out timing noise
-    press_at = median(arrivals) - LATENCY
+    press_at = median(arrivals) - (HOLD_LATENCY if is_hold else LATENCY)
     loop_time = perf_counter() - started
     if press_at - perf_counter() < loop_time * 1.3:
         sleep(max(0, press_at - perf_counter()))
         press_space(HOLD_TIME if is_hold else 0.03)
-        print(f"sightings={len(arrivals)} hold={is_hold}")
+        count += 1
+        print(f"#{count} sightings={len(arrivals)} hold={is_hold} x={x}")
+        print(f"spread={(max(arrivals) - min(arrivals)) * 1000:.0f} ms")
+        print(
+            f"grim={(now - started) * 1000:.0f} match={(matched - now) * 1000:.0f} ms"
+        )
+        if len(points) >= 5:
+            times, positions = zip(*points)
+            slope = polyfit([t - times[0] for t in times], positions, 1)[0]
+            speeds.append(-slope)
+            print(f"speed={median(speeds):.1f}")
+        points.clear()
         arrivals.clear()
