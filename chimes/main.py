@@ -1,6 +1,8 @@
 # mine.py edited by claude
+from statistics import median
 from subprocess import check_output
-from time import sleep
+from sys import argv
+from time import perf_counter, sleep
 
 from cv2 import IMREAD_COLOR, IMREAD_UNCHANGED, TM_SQDIFF, imdecode, imread
 from cv2 import matchTemplate as match_template
@@ -11,9 +13,15 @@ REGION = (528, 828, 191, 183)
 TARGET_X = 623
 
 
-def press_space() -> None:
-    # 57 = KEY_SPACE; the delay keeps the key down long enough for the game
-    check_output(["ydotool", "key", "--key-delay", "30", "57:1", "57:0"])
+def press_space(duration: float = 0.03) -> None:
+    # 57 = KEY_SPACE
+    started = perf_counter()
+    try:
+        check_output(["ydotool", "key", "--key-delay", "0", "57:1"])
+        sleep(max(0, duration - (perf_counter() - started)))
+    finally:
+        # Never leave the key held down, even after Ctrl+C
+        check_output(["ydotool", "key", "--key-delay", "0", "57:0"])
 
 
 def screenshot(region) -> ndarray:
@@ -44,17 +52,16 @@ def match_target(screen: ndarray, template: tuple[ndarray, ndarray]) -> bool:
     return error <= 5 and abs(x - TARGET_X) <= 22
 
 
-from statistics import median
-from time import perf_counter, sleep
-
 TARGET_X = 623
 SEE_X = 734
-TOLERANCE = 24
-MAX_ERROR = 40
+TOLERANCE = 22
+MAX_ERROR = 20
 SPEED = 351  # px per second, 0 = measure and exit
-LATENCY = 0.04  # seconds, tune this
-
-templates = [load_template("k1.png"), load_template("k2.png")]
+LATENCY = 0.01  # seconds, tune this
+HOLD_TIME = 743 / SPEED
+tap_templates = [load_template(f"k{i}.png") for i in (1, 2, 3)]
+hold_template = load_template("k4.png")
+templates = [*tap_templates, hold_template]
 max_w = max(mask.shape[1] for _, mask in templates)
 
 
@@ -73,24 +80,28 @@ def find_x(
     return region_x + left + mask.shape[1] // 2 if error <= MAX_ERROR else None
 
 
-from sys import argv
-
 LATENCY = float(argv[1]) if len(argv) > 1 else 0.04
 
 region = strip(690, 68)
 arrivals = []
+is_hold = False
 
 while True:
     started = perf_counter()
     screen = screenshot(region)
     now = perf_counter()
-    found = [x for t in templates if (x := find_x(screen, t, region[0])) is not None]
+    found = [
+        (x, t is hold_template)
+        for t in templates
+        if (x := find_x(screen, t, region[0])) is not None
+    ]
 
     if found:
-        x = min(found)
+        x, hold = min(found)
         # Too close to be a new bell: it is the one just pressed
         if not arrivals and x < TARGET_X + 40:
             continue
+        is_hold = hold
         arrivals.append(now + (x - TARGET_X) / SPEED)
 
     if not arrivals:
@@ -98,8 +109,9 @@ while True:
 
     # Median of all sightings cancels out timing noise
     press_at = median(arrivals) - LATENCY
-    if press_at - perf_counter() < (now - started) * 1.3:
+    loop_time = perf_counter() - started
+    if press_at - perf_counter() < loop_time * 1.3:
         sleep(max(0, press_at - perf_counter()))
-        press_space()
-        print(f"sightings={len(arrivals)}")
+        press_space(HOLD_TIME if is_hold else 0.03)
+        print(f"sightings={len(arrivals)} hold={is_hold}")
         arrivals.clear()

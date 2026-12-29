@@ -11,7 +11,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/2e/07/eb30593524303d136
 [[package]]
 name = "itdnymand"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "evdev" },
     { name = "numpy" },
