@@ -1,3 +1,5 @@
+# written by claude
+# attempt to make macro for slide, but not so successful
 import json
 import sys
 from pathlib import Path
