@@ -49,26 +49,30 @@ current = "a"
 
 while True:
     screen = screenshot()
+    spike = None
     for n, k, x, y in [
         ("a", 30, 900, 547),
         ("q", 16, 900, 420),
         ("o", 24, 1210, 420),
         ("l", 38, 1210, 547)
     ]:
-        if match_target(screen, s_template, x, y):
+        if current == n and match_target(screen, s_template, x, y):
             print("match spike on", n)
-            a = [16, 30, 24, 38]
-            a.remove(k)
-            check_output(
-                ["ydotool", "key", "--key-delay", "30", f"{a[0]}:1", f"{a[0]}:0"]
-            )
-        if current == n:
+            spike = k
             continue
+
         if any(match_target(screen, t, x, y) for t in templates):
+            spike = None
             print("match", n)
             current = n
             check_output(["ydotool", "key", "--key-delay", "30", f"{k}:1", f"{k}:0"])
             sleep(0.01)
+
+    if spike:
+        a = [16, 30, 24, 38]
+        a.remove(spike)
+        print("found spike - move to", a[0])
+        check_output(["ydotool", "key", "--key-delay", "30", f"{a[0]}:1", f"{a[0]}:0"])
 
     sleep(0.005)
 
