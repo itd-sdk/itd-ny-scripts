@@ -114,8 +114,6 @@ while True:
         is_hold = hold
         arrivals.append(now + (x - TARGET_X) / SPEED)
         # Normal notes are pressed before this many sightings
-        if len(arrivals) == 12:
-            Popen(["grim", "strange.png"])
         points.append((now, x))
 
     if not arrivals:
